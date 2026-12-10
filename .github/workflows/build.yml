@@ -1,0 +1,249 @@
+name: Compilar DropsSuporte
+
+# Baseado em .github/workflows/{bridge,flutter-build}.yml do RustDesk 1.5.5 (AGPL-3.0).
+# Ao trocar de versão, compare as versões das ferramentas e os hashes com os do RustDesk.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Revisão Drops (gera a release <versão>-drops<revisão>)"
+        default: "1"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_VERSION: "1.5.5"
+  UPSTREAM_COMMIT: c8fcee54fa301850cbe22190e0c2dc38ba4f67bf
+  APP: DropsSuporte
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  LLVM_VERSION: "15.0.6"
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+
+jobs:
+  bridge:
+    name: Código com a marca e ponte Flutter/Rust
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Baixar o RustDesk
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Baixar a personalização
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: drops
+          persist-credentials: false
+      - name: Aplicar a marca e guardar o código-fonte
+        run: |
+          python3 drops/apply_brand.py . --source-url "https://github.com/${GITHUB_REPOSITORY}"
+          tar --exclude=.git -czf "/tmp/${APP}-${UPSTREAM_VERSION}-codigo-fonte.tar.gz" .
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: codigo-fonte
+          path: /tmp/*-codigo-fonte.tar.gz
+      - name: Dependências
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake curl gcc git g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config wget
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: "3.22.3"
+      - name: Gerar a ponte
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features "uuid" --locked
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+          git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          (cd flutter && flutter pub get --enforce-lockfile)
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bridge
+          if-no-files-found: error
+          path: |
+            ./src/bridge_generated.rs
+            ./src/bridge_generated.io.rs
+            ./flutter/lib/generated_bridge.dart
+            ./flutter/lib/generated_bridge.freezed.dart
+            ./flutter/macos/Runner/bridge_generated.h
+
+  windows:
+    name: Windows x64
+    needs: bridge
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Baixar o RustDesk
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: ${{ env.UPSTREAM_COMMIT }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Baixar a personalização
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          path: drops
+          persist-credentials: false
+      - name: Aplicar a marca
+        run: python drops/apply_brand.py . --source-url "https://github.com/${GITHUB_REPOSITORY}"
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge
+          path: ./
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+      - name: Motor Flutter do RustDesk
+        shell: pwsh
+        run: |
+          flutter precache --windows
+          $root = Split-Path (Split-Path (Get-Command flutter).Source)
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile engine.zip
+          if ((Get-FileHash engine.zip -Algorithm SHA256).Hash -ne 'ec8cabf36ee4ff24c8d98de25b00e70781eb03876265aee84d0fe554a110036e') { throw 'engine.zip: SHA-256 divergente' }
+          Expand-Archive engine.zip -DestinationPath engine-x64
+          Move-Item -Force engine-x64/* "$root/bin/cache/artifacts/engine/windows-x64-release/"
+      - name: Correção do Flutter
+        run: |
+          root="$(dirname "$(dirname "$(which flutter)")")"
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff "$root"
+          cd "$root" && git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+      - name: Pacotes do Flutter
+        working-directory: flutter
+        run: flutter pub get --enforce-lockfile
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: rustfmt
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Recuperar bibliotecas já compiladas
+        id: vcpkg-cache
+        uses: actions/cache/restore@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: C:\vcpkg-bin
+          key: vcpkg-x64-${{ env.VCPKG_COMMIT_ID }}-${{ env.UPSTREAM_COMMIT }}
+      - name: Bibliotecas nativas (vcpkg)
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,C:\vcpkg-bin,readwrite
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          mkdir -p /c/vcpkg-bin
+          if ! $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/buildtrees" -name "*err.log" -size +0 | while read -r f; do echo "== $f"; tail -n 60 "$f"; done
+            exit 1
+          fi
+      - name: Guardar bibliotecas compiladas
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: C:\vcpkg-bin
+          key: vcpkg-x64-${{ env.VCPKG_COMMIT_ID }}-${{ env.UPSTREAM_COMMIT }}
+      - name: Compilar
+        shell: pwsh
+        run: |
+          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0) { throw "build.py terminou com $LASTEXITCODE" }
+          Move-Item ./flutter/build/windows/x64/runner/Release ./pacote
+          Rename-Item ./pacote/rustdesk.exe "$env:APP.exe"
+      - name: Componentes extras (monitor virtual e impressão)
+        shell: pwsh
+        run: |
+          function Get-Checked($url, $sha) {
+            $f = Split-Path $url -Leaf
+            Invoke-WebRequest -Uri $url -OutFile $f
+            if ((Get-FileHash $f -Algorithm SHA256).Hash -ne $sha) { throw "${f}: SHA-256 divergente" }
+            Expand-Archive $f -DestinationPath . -Force
+          }
+          Get-Checked https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51'
+          Remove-Item usbmmidd_v2\Win32 -Recurse
+          Remove-Item usbmmidd_v2\deviceinstaller64.exe, usbmmidd_v2\deviceinstaller.exe, usbmmidd_v2\usbmmidd.bat
+          Move-Item usbmmidd_v2 ./pacote
+          Get-Checked https://github.com/rustdesk/hbb_common/releases/download/driver/rustdesk_printer_driver_v4-1.4.zip 'c4cf4d3b48c4d9079b243edc43bb1db03b076282bc259c9f49883e9db20fa8b5'
+          Get-Checked https://github.com/rustdesk/hbb_common/releases/download/driver/printer_driver_adapter.zip 'e90e5d52c8807b4c6293c78a52479338715e0bf396b1b34802777b8c452e6781'
+          New-Item -ItemType Directory ./pacote/drivers | Out-Null
+          Move-Item rustdesk_printer_driver_v4-1.4 ./pacote/drivers/RustDeskPrinterDriver
+          Move-Item printer_driver_adapter.dll ./pacote
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+      - name: Modo privacidade (WindowInjection.dll)
+        shell: pwsh
+        run: |
+          git clone -q https://github.com/rustdesk-org/RustDeskTempTopMostWindow topmost
+          git -C topmost checkout -q ecd8d6a139eee76845ea66423fb739af450fda90
+          msbuild topmost/WindowInjection/WindowInjection.vcxproj -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+          if ($LASTEXITCODE -ne 0) { throw 'msbuild falhou' }
+          Copy-Item topmost/WindowInjection/x64/Release/WindowInjection.dll ./pacote
+      - name: Conferir a marca no executável
+        shell: pwsh
+        run: |
+          $brand = Get-Content drops/brand.json -Raw | ConvertFrom-Json
+          $exe = Get-Item "./pacote/$env:APP.exe"
+          if ($exe.VersionInfo.ProductName -ne $brand.app_name) { throw "ProductName: $($exe.VersionInfo.ProductName)" }
+          $txt = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Resolve-Path ./pacote/librustdesk.dll)))
+          foreach ($s in $brand.app_name, $brand.server, $brand.public_key) { if (-not $txt.Contains($s)) { throw "Ausente na DLL: $s" } }
+          if ($txt.Contains('OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=')) { throw 'A chave pública do RustDesk ainda está na DLL' }
+          $v = (& $exe.FullName --version | Out-String).Trim()
+          if ($v -ne $env:UPSTREAM_VERSION) { throw "Versão informada: '$v'" }
+      - name: Gerar o executável único
+        run: |
+          res="$(find . -name Runner.res -not -path './libs/*' | head -n1)"
+          if [ -n "$res" ]; then cp "$res" ./libs/portable/Runner.res; fi
+          sed -i '/dpiAware/d' res/manifest.xml
+          cd libs/portable
+          pip3 install -r requirements.txt
+          python ./generate.py -f ../../pacote/ -o . -e "../../pacote/${APP}.exe"
+          cd ../..
+          mkdir saida
+          mv ./target/release/rustdesk-portable-packer.exe "./saida/${APP}-${UPSTREAM_VERSION}-x86_64.exe"
+          ls -l saida
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows
+          path: saida
+          if-no-files-found: error
+
+  release:
+    name: Publicar
+    needs: [bridge, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          path: arquivos
+          merge-multiple: true
+      - name: Criar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$REVISION" =~ ^[0-9]+$ ]] || { echo "Revisão inválida"; exit 1; }
+          cd arquivos
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "${UPSTREAM_VERSION}-drops${REVISION}" * --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "${APP} ${UPSTREAM_VERSION} (Drops ${REVISION})" \
+            --notes "Baseado no RustDesk ${UPSTREAM_VERSION} (commit ${UPSTREAM_COMMIT}), AGPL-3.0. O código-fonte completo e modificado está anexado."
