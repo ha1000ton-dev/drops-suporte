@@ -200,6 +200,12 @@ jobs:
           msbuild topmost/WindowInjection/WindowInjection.vcxproj -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
           if ($LASTEXITCODE -ne 0) { throw 'msbuild falhou' }
           Copy-Item topmost/WindowInjection/x64/Release/WindowInjection.dll ./pacote
+      - name: Guardar o pacote antes da conferência
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: pacote-nao-conferido
+          path: pacote
+          retention-days: 3
       - name: Conferir a marca no executável
         shell: pwsh
         run: |
@@ -207,8 +213,11 @@ jobs:
           $exe = Get-Item "./pacote/$env:APP.exe"
           if ($exe.VersionInfo.ProductName -ne $brand.app_name) { throw "ProductName: $($exe.VersionInfo.ProductName)" }
           $txt = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes((Resolve-Path ./pacote/librustdesk.dll)))
-          foreach ($s in $brand.app_name, $brand.server, $brand.public_key) { if (-not $txt.Contains($s)) { throw "Ausente na DLL: $s" } }
+          foreach ($s in $brand.server, $brand.public_key) { if (-not $txt.Contains($s)) { throw "Ausente na DLL: $s" } }
           if ($txt.Contains('OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=')) { throw 'A chave pública do RustDesk ainda está na DLL' }
+          # Nomes curtos ficam embutidos nas instruções, fora da área de textos: pergunta à própria DLL.
+          $nome = python -c "import ctypes,os,sys; d=os.path.abspath('pacote'); os.add_dll_directory(d); b=ctypes.create_unicode_buffer(512); r=ctypes.CDLL(os.path.join(d,'librustdesk.dll')).get_rustdesk_app_name(b,512); sys.exit(r) if r else print(b.value)"
+          if ($nome -ne $brand.app_name) { throw "Nome informado pela DLL: '$nome'" }
           $v = (& $exe.FullName --version | Out-String).Trim()
           if ($v -ne $env:UPSTREAM_VERSION) { throw "Versão informada: '$v'" }
       - name: Gerar o executável único
@@ -239,6 +248,7 @@ jobs:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           path: arquivos
+          pattern: "{codigo-fonte,windows}"
           merge-multiple: true
       - name: Criar a release
         env:
