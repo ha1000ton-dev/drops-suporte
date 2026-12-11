@@ -107,11 +107,16 @@ jobs:
       - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with:
           version: ${{ env.LLVM_VERSION }}
-      - uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+      # A subosito/flutter-action depende do "unzip", que saiu da imagem windows-2022 do GitHub.
+      - name: Instalar o Flutter
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.24.5-stable.zip -OutFile "$env:RUNNER_TEMP\flutter.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\flutter.zip" -Algorithm SHA256).Hash -ne 'b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac') { throw 'flutter.zip: SHA-256 divergente' }
+          & "$env:SystemRoot\System32\tar.exe" -xf "$env:RUNNER_TEMP\flutter.zip" -C C:\
+          if (-not (Test-Path C:\flutter\bin\flutter.bat)) { throw 'O Flutter não foi extraído' }
+          Add-Content $env:GITHUB_PATH 'C:\flutter\bin'
+          Add-Content $env:GITHUB_ENV 'FLUTTER_ROOT=C:\flutter'
       - name: Motor Flutter do RustDesk
         shell: pwsh
         run: |
