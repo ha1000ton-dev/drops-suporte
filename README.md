@@ -6,7 +6,9 @@ com o nome, o ícone e o servidor da Drops. Projeto independente, **não** afili
 ## O que muda em relação ao RustDesk
 
 Tudo está em [`apply_brand.py`](apply_brand.py) e [`brand.json`](brand.json): nome, ícones, propriedades do
-executável, servidor e chave pública padrão, e a tela "Sobre". O funcionamento do programa não é alterado.
+executável, servidor e chave pública padrão, e a tela "Sobre". A opção "Parar serviço" fica oculta (configuração
+`hide-stop-service` do próprio RustDesk), para o PC não perder o suporte por um clique acidental. O restante do
+funcionamento não é alterado.
 
 ## Código-fonte
 

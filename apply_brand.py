@@ -45,6 +45,12 @@ def main():
         ('RwLock::new("RustDesk".to_owned())', f'RwLock::new("{b["app_name"]}".to_owned())', 1),
         ('"rs-ny.rustdesk.com"', f'"{b["server"]}"', 1),
         ("OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=", b["public_key"], 1),
+        # Esconde "Parar serviço" no ícone da bandeja e nas Configurações: um clique ali remove o
+        # serviço do Windows e o PC fica sem suporte remoto. "Iniciar serviço" continua visível.
+        ("pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = Default::default();",
+         "pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([\n"
+         '        ("hide-stop-service".to_owned(), "Y".to_owned()),\n'
+         "    ]));", 1),
     ])
 
     # Propriedades do executável. O copyright original é mantido (AGPL-3.0).
