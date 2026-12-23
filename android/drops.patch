@@ -33,7 +33,7 @@ index 07f029c..e4c9285 100644
 +    }
 +}
 diff --git a/flutter/android/app/src/main/AndroidManifest.xml b/flutter/android/app/src/main/AndroidManifest.xml
-index e078818..46abbf0 100644
+index e078818..e66d24a 100644
 --- a/flutter/android/app/src/main/AndroidManifest.xml
 +++ b/flutter/android/app/src/main/AndroidManifest.xml
 @@ -7,7 +7,6 @@
@@ -53,7 +53,7 @@ index e078818..46abbf0 100644
  
      <queries>
          <intent>
-@@ -26,24 +23,17 @@
+@@ -26,39 +23,18 @@
          </intent>
      </queries>
  
@@ -81,8 +81,23 @@ index e078818..46abbf0 100644
 -            </intent-filter>
 -        </receiver>
  
-         <service
-             android:name=".InputService"
+-        <service
+-            android:name=".InputService"
+-            android:enabled="true"
+-            android:exported="false"
+-            android:label="RustDesk Input"
+-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+-            <intent-filter>
+-                <action android:name="android.accessibilityservice.AccessibilityService" />
+-            </intent-filter>
+-
+-            <meta-data
+-                android:name="android.accessibilityservice"
+-                android:resource="@xml/accessibility_service_config" />
+-        </service>
+ 
+         <activity
+             android:name=".MainActivity"
 diff --git a/flutter/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml b/flutter/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
 deleted file mode 100644
 index 65291b9..0000000
@@ -120,6 +135,22 @@ index eae55d5..9611bd1 100644
      <string name="accessibility_service_description">Allow other devices to control your phone using virtual touch, when RustDesk screen sharing is established</string>
      <string name="foreground_service_special_use_subtype">Keeps the RustDesk remote desktop host available for authorized unattended connections and foreground notifications without starting screen capture before user approval.</string>
  </resources>
+diff --git a/flutter/lib/mobile/pages/server_page.dart b/flutter/lib/mobile/pages/server_page.dart
+index ddc1445..56bade1 100644
+--- a/flutter/lib/mobile/pages/server_page.dart
++++ b/flutter/lib/mobile/pages/server_page.dart
+@@ -648,11 +648,6 @@ class _PermissionCheckerState extends State<PermissionChecker> {
+                         bind.mainGetLocalOption(key: "show-scam-warning") != "N"
+                     ? () => showScamWarning(context, serverModel)
+                     : serverModel.toggleService),
+-          PermissionRow(
+-            translate("Input Control"),
+-            serverModel.inputOk,
+-            serverModel.toggleInput,
+-          ),
+           PermissionRow(
+             translate("Transfer file"),
+             serverModel.fileOk,
 diff --git a/libs/hbb_common/src/config.rs b/libs/hbb_common/src/config.rs
 index 3a84920..fa93c13 100644
 --- a/libs/hbb_common/src/config.rs
