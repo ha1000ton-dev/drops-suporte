@@ -19,6 +19,10 @@ A versão exata do RustDesk usada está em `UPSTREAM_COMMIT`, no arquivo
 
 Aba **Actions → Compilar DropsSuporte → Run workflow**. O resultado sai em **Releases**.
 
+## Android
+
+O código do aplicativo Drops Suporte para Android está em [`android/`](android/README.md).
+
 ## Licença
 
 [AGPL-3.0](LICENSE), a mesma do RustDesk. Copyright © Purslane Tech Pte. Ltd. e colaboradores do RustDesk;
